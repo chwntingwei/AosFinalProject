@@ -1,0 +1,8 @@
+﻿*.pkl
+*.pbf
+*.pt
+*.pth
+*.onnx
+__pycache__/
+.venv/
+venv/

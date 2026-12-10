@@ -1,0 +1,1781 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="manifest" href="manifest.json" />
+  <title>TaiwanFlow 3D // 陸空智慧導航</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      --bg-panel: rgba(10, 15, 28, 0.92);
+      --text-main: #f0f9ff;
+      --text-sub: #7dd3fc;
+      --border-col: rgba(0, 240, 255, 0.4);
+      --card-bg: rgba(15, 23, 42, 0.88);
+      --neon-cyan: #00f0ff;
+      --neon-yellow: #facc15;
+      --neon-pink: #ff007f;
+      --neon-purple: #c084fc;
+      --neon-green: #00ff9d;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif; }
+    body {
+      margin: 0; overflow: hidden; background: #03050a; color: var(--text-main);
+      display: flex; align-items: center; justify-content: center; height: 100vh; width: 100vw;
+    }
+
+    #appViewport {
+      position: relative; width: 100vw; height: 100vh; overflow: hidden; background: #050811;
+      transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    body.phone-preview-mode #appViewport {
+      width: 393px; height: 852px; max-height: 94vh;
+      border-radius: 48px; border: 10px solid #1e293b;
+      box-shadow: 0 0 0 2px #38bdf8, 0 25px 70px rgba(0, 0, 0, 0.9);
+    }
+    .dynamic-island {
+      display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+      width: 118px; height: 30px; background: #000000; border-radius: 20px; z-index: 2500;
+      pointer-events: none; box-shadow: 0 0 0 1px rgba(255,255,255,0.1);
+    }
+    body.phone-preview-mode .dynamic-island { display: block; }
+
+    .preview-toggle-btn {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      z-index: 3000; background: rgba(15, 23, 42, 0.92); color: var(--neon-cyan);
+      border: 1.5px solid var(--neon-cyan); border-radius: 99px;
+      padding: 6px 14px; font-size: 12px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 0 16px rgba(0, 240, 255, 0.3);
+    }
+
+    #map { height: 100%; width: 100%; }
+
+    #rainOverlay {
+      position: absolute; inset: 0; pointer-events: none; z-index: 900; display: none;
+      background-image: repeating-linear-gradient(
+        105deg,
+        rgba(0, 240, 255, 0) 0px,
+        rgba(0, 240, 255, 0) 18px,
+        rgba(0, 240, 255, 0.12) 19px,
+        rgba(0, 240, 255, 0) 20px
+      );
+      background-size: 120px 120px;
+      animation: rainFall 0.45s linear infinite;
+    }
+    @keyframes rainFall {
+      from { background-position: 0 0; }
+      to { background-position: -30px 120px; }
+    }
+
+    /* 頂部 POI 與即時停車位快速探索列 */
+    .explore-bar {
+      position: absolute; top: 48px; left: 378px; right: 215px; z-index: 1020;
+      display: flex; gap: 6px; overflow-x: auto; padding: 4px 2px; scrollbar-width: none;
+    }
+    .explore-bar::-webkit-scrollbar { display: none; }
+    body.phone-preview-mode .explore-bar { left: 12px; right: 12px; top: 48px; }
+    .chip-btn {
+      background: var(--bg-panel); backdrop-filter: blur(10px);
+      border: 1px solid var(--border-col); color: var(--text-main);
+      padding: 6px 12px; border-radius: 99px; font-size: 12px; font-weight: 700;
+      cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      box-shadow: 0 0 12px rgba(0, 240, 255, 0.15);
+    }
+    .chip-btn.active {
+      background: rgba(0, 240, 255, 0.22); border-color: var(--neon-cyan);
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.5);
+    }
+    .chip-btn.parking-chip { border-color: var(--neon-green); color: #a7f3d0; }
+    .chip-btn.parking-chip.active {
+      background: rgba(0, 255, 157, 0.22); border-color: var(--neon-green); color: #ffffff;
+      box-shadow: 0 0 14px rgba(0, 255, 157, 0.5);
+    }
+
+    /* 地點與即時停車位詳細彈窗 */
+    .poi-detail-modal {
+      position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
+      z-index: 2200; width: 380px; max-width: calc(100% - 24px);
+      background: var(--bg-panel); backdrop-filter: blur(16px);
+      border: 1.5px solid var(--neon-cyan); border-radius: 16px;
+      box-shadow: 0 0 28px rgba(0, 240, 255, 0.35); padding: 15px 16px; display: none;
+    }
+    .poi-detail-modal.parking-theme {
+      border-color: var(--neon-green);
+      box-shadow: 0 0 28px rgba(0, 255, 157, 0.35);
+    }
+    .modal-top-tag {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; font-weight: 800; color: var(--neon-cyan); margin-bottom: 6px;
+    }
+    .poi-detail-modal.parking-theme .modal-top-tag { color: var(--neon-green); }
+    .modal-close {
+      background: transparent; border: 1px solid rgba(255,255,255,0.25); color: #94a3b8;
+      border-radius: 6px; padding: 1px 7px; font-size: 11px; cursor: pointer;
+    }
+    .modal-header-row { display: flex; align-items: flex-start; gap: 10px; }
+    .modal-avatar {
+      width: 42px; height: 42px; border-radius: 10px;
+      background: rgba(0, 240, 255, 0.14); border: 1px solid var(--neon-cyan);
+      display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+    }
+    .poi-detail-modal.parking-theme .modal-avatar {
+      background: rgba(0, 255, 157, 0.14); border-color: var(--neon-green);
+    }
+    .modal-title { font-size: 15.5px; font-weight: 800; color: #ffffff; }
+    .modal-sub { font-size: 12px; color: var(--text-sub); margin-top: 3px; line-height: 1.4; }
+    .modal-stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+    .stat-box {
+      background: var(--card-bg); border: 1px solid rgba(0, 240, 255, 0.2);
+      border-radius: 8px; padding: 6px; text-align: center;
+    }
+    .stat-label { font-size: 10px; color: #94a3b8; }
+    .stat-val { font-size: 13px; font-weight: 800; color: var(--neon-yellow); margin-top: 2px; }
+    .stat-val.green { color: var(--neon-green); }
+    .modal-actions { display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; margin-top: 12px; }
+    .btn-primary-action {
+      background: linear-gradient(90deg, #0284c7, #00f0ff); color: #050811; border: none; border-radius: 8px;
+      padding: 9px; font-size: 12.5px; font-weight: 800; cursor: pointer;
+    }
+    .poi-detail-modal.parking-theme .btn-primary-action {
+      background: linear-gradient(90deg, #059669, #00ff9d);
+    }
+    .btn-secondary-action {
+      background: rgba(250, 204, 21, 0.15); color: var(--neon-yellow);
+      border: 1px solid var(--neon-yellow); border-radius: 8px; padding: 9px;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+
+    .map-pin {
+      padding: 4px 8px; border-radius: 99px; font-size: 11px; font-weight: 800;
+      background: var(--bg-panel); color: var(--text-main);
+      border: 1.5px solid var(--neon-cyan); box-shadow: 0 0 10px rgba(0, 240, 255, 0.55);
+      cursor: pointer; white-space: nowrap; display: flex; align-items: center; gap: 4px;
+    }
+    .map-pin.parking-curb { border-color: var(--neon-green); color: #a7f3d0; box-shadow: 0 0 10px rgba(0, 255, 157, 0.55); }
+    .map-pin.parking-lot { border-color: #38bdf8; color: #e0f2fe; }
+
+    /* 右上角即時天氣 HUD */
+    .weather-hud {
+      position: absolute; top: 48px; right: 12px; z-index: 1050;
+      background: var(--bg-panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border-col); border-radius: 14px;
+      padding: 7px 12px; box-shadow: 0 0 18px rgba(0, 240, 255, 0.18);
+      display: flex; align-items: center; gap: 8px; width: 195px;
+    }
+    body.phone-preview-mode .weather-hud { top: 88px; }
+    .weather-icon { font-size: 22px; }
+    .weather-temp { font-size: 16px; font-weight: 800; color: var(--neon-cyan); line-height: 1.1; }
+    .weather-meta { font-size: 10px; color: var(--text-sub); margin-top: 2px; }
+
+    /* 右側動態彈出：僅在偵測到測速照相（500m內）時才滑出顯示 */
+    .right-speed-hud {
+      position: absolute; top: 106px; right: 12px; z-index: 1200;
+      background: rgba(69, 10, 10, 0.96); backdrop-filter: blur(14px);
+      border: 2px solid #ef4444; border-radius: 16px;
+      padding: 10px 12px; width: 195px; color: #ffffff;
+      display: none; flex-direction: column; gap: 8px;
+      animation: camSlideIn 0.25s ease-out, camPulse 0.85s infinite alternate;
+    }
+    body.phone-preview-mode .right-speed-hud { top: 148px; }
+    @keyframes camSlideIn {
+      from { opacity: 0; transform: translateX(24px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes camPulse {
+      from { box-shadow: 0 0 14px rgba(239, 68, 68, 0.45); border-color: #dc2626; }
+      to { box-shadow: 0 0 30px rgba(239, 68, 68, 0.95); border-color: #fca5a5; }
+    }
+    .speed-top-row { display: flex; align-items: center; justify-content: space-between; }
+    .speed-num {
+      font-size: 32px; font-weight: 900; line-height: 1; color: var(--neon-cyan);
+      font-variant-numeric: tabular-nums;
+    }
+    .speed-num.overspeed { color: #ff4d4d; text-shadow: 0 0 10px rgba(239, 68, 68, 0.8); }
+    .speed-unit { font-size: 10.5px; color: #fca5a5; font-weight: 700; margin-top: 2px; }
+    .limit-circle {
+      width: 44px; height: 44px; border-radius: 50%; background: #ffffff;
+      border: 4.5px solid #dc2626; color: #111827; font-size: 17px; font-weight: 900;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .cam-status-bar {
+      border-top: 1px solid rgba(255, 255, 255, 0.18);
+      padding-top: 6px; font-size: 11px; line-height: 1.35;
+    }
+
+    /* eVTOL 飛天車機艙 HUD 疊加層 */
+    .evtol-cockpit-overlay {
+      position: absolute; inset: 0; pointer-events: none; z-index: 1080; display: none;
+    }
+    .horizon-center {
+      position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%);
+      width: 240px; height: 150px;
+    }
+    .taws-warning {
+      position: absolute; top: 30%; left: 50%; transform: translateX(-50%);
+      background: rgba(127, 29, 29, 0.94); border: 2px solid #ef4444; color: #ffffff;
+      padding: 10px 18px; border-radius: 10px; font-size: 14px; font-weight: 800;
+      display: none; text-align: center; box-shadow: 0 0 24px rgba(239, 68, 68, 0.8);
+    }
+    .evtol-controls {
+      position: absolute; bottom: 105px; right: 14px; z-index: 1260;
+      display: none; flex-direction: column; gap: 6px; pointer-events: auto;
+    }
+    .btn-alt {
+      background: rgba(30, 10, 48, 0.92); color: #f5d0fe; border: 1.5px solid var(--neon-purple);
+      border-radius: 10px; padding: 8px 12px; font-size: 12px; font-weight: 800; cursor: pointer;
+      box-shadow: 0 0 12px rgba(192, 132, 252, 0.35);
+    }
+
+    /* 目的地 1km 城市導覽語音字幕條 */
+    .city-guide-banner {
+      position: absolute; top: 230px; left: 12px; right: 12px; z-index: 1150;
+      background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(14px);
+      border: 1.5px solid #38bdf8; border-radius: 14px; padding: 10px 14px;
+      box-shadow: 0 0 24px rgba(56, 189, 248, 0.35); display: none;
+    }
+    .guide-header {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11.5px; font-weight: 800; color: #38bdf8; margin-bottom: 4px;
+    }
+    .guide-text { font-size: 12px; line-height: 1.45; color: #e2e8f0; }
+
+    /* 飛天車高度 HUD */
+    .altitude-hud {
+      position: absolute; top: 230px; right: 12px; z-index: 1050;
+      background: rgba(30, 10, 48, 0.92); backdrop-filter: blur(12px);
+      border: 1.5px solid var(--neon-purple); border-radius: 12px;
+      padding: 8px 12px; display: none; text-align: right; width: 195px;
+    }
+    .alt-val { font-size: 17px; font-weight: 800; color: #f5d0fe; }
+    .alt-label { font-size: 9.5px; color: var(--neon-purple); letter-spacing: 1px; }
+
+    /* 紅燈解鎖防分心快捷列（車速 <= 5 km/h 才出現） */
+    .redlight-quick-bar {
+      position: absolute; bottom: 96px; left: 12px; right: 12px;
+      margin: 0 auto; max-width: 440px; z-index: 1240;
+      background: var(--bg-panel); backdrop-filter: blur(12px);
+      border: 1.5px solid var(--neon-green); border-radius: 14px; padding: 8px 10px;
+      box-shadow: 0 0 18px rgba(0, 255, 157, 0.25);
+      display: none; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .redlight-badge { font-size: 11px; font-weight: 800; color: var(--neon-green); white-space: nowrap; }
+    .btn-quick {
+      flex: 1; background: rgba(0, 240, 255, 0.14); color: var(--text-main);
+      border: 1px solid var(--neon-cyan); border-radius: 8px;
+      padding: 7px 6px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    }
+    .sim-redlight-btn {
+      position: absolute; bottom: 152px; left: 12px; z-index: 1250;
+      background: var(--bg-panel); color: var(--neon-yellow); border: 1px solid var(--neon-yellow);
+      border-radius: 99px; padding: 6px 12px; font-size: 11.5px; font-weight: 700;
+      cursor: pointer; display: none;
+    }
+
+    .cam-marker {
+      width: 28px; height: 28px; border-radius: 50%; background: #dc2626;
+      border: 2px solid #ffffff; color: #fff; font-size: 13px;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.9); cursor: pointer;
+    }
+
+    /* 下方整合式導航指引 + 右側「結束」按鈕卡片 */
+    .bottom-nav-bar {
+      position: absolute; bottom: 20px; left: 12px; right: 12px;
+      margin: 0 auto; max-width: 440px;
+      z-index: 1250; background: rgba(8, 18, 32, 0.96); backdrop-filter: blur(16px);
+      border: 1.5px solid var(--neon-yellow); border-radius: 20px;
+      padding: 12px 14px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8), 0 0 20px rgba(250, 204, 21, 0.25);
+      display: none; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .nav-turn-info { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+    .turn-icon {
+      font-size: 32px; font-weight: 900; color: var(--neon-yellow);
+      text-shadow: 0 0 12px rgba(250, 204, 21, 0.6); flex-shrink: 0;
+    }
+    .turn-dist {
+      font-size: 16px; font-weight: 800; color: #ffffff;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .turn-road {
+      font-size: 12px; color: var(--text-sub); margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .btn-end-nav {
+      background: #dc2626; color: #ffffff; border: none; border-radius: 14px;
+      padding: 11px 16px; font-size: 14px; font-weight: 800; cursor: pointer;
+      flex-shrink: 0; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.5);
+    }
+
+    /* 行程結束 RL 線上學習評分彈窗 */
+    .rl-feedback-modal {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      z-index: 2600; width: 340px; max-width: calc(100% - 28px);
+      background: var(--bg-panel); border: 1.5px solid var(--neon-cyan);
+      border-radius: 18px; padding: 18px; text-align: center; display: none;
+      box-shadow: 0 0 36px rgba(0, 240, 255, 0.35);
+    }
+    .rl-btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+    .btn-rl-ok { background: #059669; color: #fff; border: none; border-radius: 10px; padding: 11px; font-size: 14px; font-weight: 800; cursor: pointer; }
+    .btn-rl-fail { background: #dc2626; color: #fff; border: none; border-radius: 10px; padding: 11px; font-size: 14px; font-weight: 800; cursor: pointer; }
+
+    .reroute-toast {
+      position: absolute; top: 48px; left: 12px;
+      z-index: 1100; background: rgba(4, 47, 36, 0.95); color: #fff;
+      border: 1.5px solid var(--neon-green);
+      padding: 10px 14px; border-radius: 12px; width: 260px; max-width: calc(100% - 220px);
+      box-shadow: 0 0 20px rgba(0, 255, 157, 0.35); display: none;
+    }
+    .progress-bar { height: 4px; background: rgba(0,255,157,0.25); border-radius: 4px; margin-top: 6px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--neon-green); width: 100%; transition: width 4.5s linear; }
+
+    /* 左側主控面板（開始導航後自動隱藏，結束導航後自動恢復） */
+    .sidebar {
+      position: absolute; top: 48px; left: 12px; z-index: 1000;
+      width: 355px; max-width: calc(100% - 24px); background: var(--bg-panel);
+      backdrop-filter: blur(14px); border: 1px solid var(--border-col); border-radius: 16px;
+      box-shadow: 0 0 28px rgba(0, 240, 255, 0.15); padding: 14px;
+      color: var(--text-main); max-height: calc(100% - 64px); overflow-y: auto;
+    }
+    body.phone-preview-mode .sidebar { top: 88px; max-height: calc(100% - 104px); }
+    .brand { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .brand h2 { margin: 0; font-size: 16px; color: var(--neon-cyan); letter-spacing: 0.5px; }
+    .badge {
+      border: 1px solid var(--neon-yellow); color: var(--neon-yellow);
+      padding: 2px 8px; border-radius: 99px; font-size: 10px; font-weight: 700;
+    }
+
+    .modes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-bottom: 10px; background: var(--card-bg); padding: 4px; border-radius: 10px; }
+    .mode-btn {
+      border: none; background: transparent; padding: 6px 1px; border-radius: 8px;
+      font-size: 10.5px; font-weight: 600; color: #94a3b8; cursor: pointer; white-space: nowrap;
+    }
+    .mode-btn.active { background: rgba(250, 204, 21, 0.18); color: var(--neon-yellow); border: 1px solid var(--neon-yellow); }
+    .mode-btn.evtol-active { background: rgba(192, 132, 252, 0.22); color: #f5d0fe; border: 1px solid var(--neon-purple); }
+
+    .input-group { display: flex; flex-direction: column; gap: 6px; position: relative; }
+    .input-row { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .dot.start { border: 2px solid var(--neon-yellow); background: #050811; }
+    .dot.mid { background: #f59e0b; }
+    .dot.end { background: var(--neon-pink); }
+    input[type="text"], input:not([type]) {
+      width: 100%; padding: 7px 10px; border: 1.5px solid var(--border-col); border-radius: 8px;
+      font-size: 12.5px; outline: none; background: rgba(5, 10, 20, 0.75); color: var(--text-main);
+    }
+    .loc-btn {
+      padding: 7px 9px; border: 1px solid var(--neon-cyan); background: rgba(0, 240, 255, 0.12);
+      color: var(--neon-cyan); border-radius: 8px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .autocomplete-list {
+      display: none; position: absolute; top: 100%; left: 0; right: 0;
+      background: #0b1120; border: 1px solid var(--neon-cyan); border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.7); z-index: 2000; max-height: 200px; overflow-y: auto; margin-top: 4px;
+    }
+    .ac-item { padding: 9px 11px; cursor: pointer; border-bottom: 1px solid rgba(0,240,255,0.15); font-size: 12.5px; }
+    .ac-item:hover { background: rgba(0, 240, 255, 0.15); }
+
+    .guide-toggle-row {
+      margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+      background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px;
+    }
+    .guide-toggle-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; color: #bae6fd; }
+
+    .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+    .btn-primary {
+      flex: 2; padding: 9px; border: 1px solid var(--neon-yellow); border-radius: 8px;
+      background: linear-gradient(90deg, #ca8a04, #eab308); color: #050811; font-weight: 800; font-size: 13px; cursor: pointer;
+    }
+    .btn-secondary {
+      flex: 1; padding: 9px 6px; border: 1px solid var(--border-col); border-radius: 8px;
+      background: var(--card-bg); color: var(--text-main); font-weight: 600; font-size: 11.5px; cursor: pointer;
+    }
+
+    .route-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .route-card {
+      border: 1.5px solid rgba(255,255,255,0.15); border-radius: 10px; padding: 8px 10px;
+      cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+      background: rgba(15, 23, 42, 0.65);
+    }
+    .route-card.selected { border-color: var(--neon-yellow); background: rgba(250, 204, 21, 0.12); }
+    .route-time { font-size: 15px; font-weight: 700; color: var(--neon-green); }
+    .route-dist { font-size: 10.5px; color: #cbd5e1; margin-top: 2px; }
+
+    .sim-panel { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-col); }
+    .sim-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn-sim { padding: 8px 6px; border: none; border-radius: 8px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+    .btn-drive { background: #059669; color: white; }
+    .btn-jam { background: #e11d48; color: white; }
+    .toggle-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 6px; }
+    .btn-cam {
+      width: 100%; padding: 6px 4px; border: 1px solid var(--border-col);
+      background: var(--card-bg); color: var(--text-main); border-radius: 8px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .btn-gps {
+      width: 100%; margin-top: 6px; padding: 7px; border: 1px solid var(--neon-cyan);
+      background: rgba(0, 240, 255, 0.08); color: var(--neon-cyan); border-radius: 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+
+    .telemetry {
+      margin-top: 7px; background: rgba(5, 10, 20, 0.85); border: 1px solid rgba(0,240,255,0.2);
+      border-radius: 8px; padding: 8px; font-size: 11px; line-height: 1.45; color: var(--text-main);
+    }
+    .nav-puck {
+      width: 32px; height: 32px; background: #050811; border: 3px solid var(--neon-yellow);
+      border-radius: 50%; box-shadow: 0 0 16px var(--neon-yellow);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .nav-puck::after {
+      content: ""; width: 0; height: 0;
+      border-left: 5px solid transparent; border-right: 5px solid transparent;
+      border-bottom: 10px solid var(--neon-yellow); transform: translateY(-2px);
+    }
+    .nav-puck.evtol { border-color: var(--neon-purple); box-shadow: 0 0 22px var(--neon-purple); }
+    .nav-puck.evtol::after { border-bottom-color: #f5d0fe; }
+  </style>
+</head>
+<body>
+  <button type="button" class="preview-toggle-btn" id="previewToggleBtn" onclick="togglePhonePreview()">
+    📱 切換至 iPhone 虛擬螢幕預覽
+  </button>
+
+  <div id="appViewport">
+    <div class="dynamic-island"></div>
+    <div id="rainOverlay"></div>
+
+    <!-- 頂部 POI 與即時停車位快速探索列 -->
+    <div class="explore-bar" id="exploreBar">
+      <button type="button" class="chip-btn parking-chip" onclick="scanParkingSpots(this, false)">🅿️ 即時停車格 / 停車場</button>
+      <button type="button" class="chip-btn" onclick="scanCategoryPOI('restaurant', this)">🍜 美食餐廳</button>
+      <button type="button" class="chip-btn" onclick="scanCategoryPOI('cafe', this)">☕ 咖啡廳</button>
+      <button type="button" class="chip-btn" onclick="scanCategoryPOI('attraction', this)">🏛️ 景點</button>
+      <button type="button" class="chip-btn" onclick="scanCategoryPOI('hotel', this)">🏨 飯店住宿</button>
+      <button type="button" class="chip-btn" onclick="scanCategoryPOI('gas', this)">⛽ 加油/充電</button>
+      <button type="button" class="chip-btn" onclick="scanCategoryPOI('convenience', this)">🏪 超商百貨</button>
+    </div>
+
+    <!-- 地點與即時車位詳細彈窗 -->
+    <div class="poi-detail-modal" id="poiDetailModal">
+      <div class="modal-top-tag">
+        <span id="modalCodeTag">地點資訊</span>
+        <button type="button" class="modal-close" onclick="closePoiModal()">✕</button>
+      </div>
+      <div class="modal-header-row">
+        <div class="modal-avatar" id="modalAvatar">🅿️</div>
+        <div style="flex:1; min-width:0;">
+          <div class="modal-title" id="modalTitle">目標名稱</div>
+          <div class="modal-sub" id="modalSub">地址與即時狀態</div>
+        </div>
+      </div>
+      <div class="modal-stats-grid">
+        <div class="stat-box">
+          <div class="stat-label" id="stat1Label">距離</div>
+          <div class="stat-val" id="stat1Val">--</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label" id="stat2Label">剩餘空位</div>
+          <div class="stat-val green" id="stat2Val">--</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label" id="stat3Label">費率 / 狀態</div>
+          <div class="stat-val" id="stat3Val">--</div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-primary-action" onclick="acceptTargetAsDestination()">設為最終目的地</button>
+        <button type="button" class="btn-secondary-action" onclick="acceptTargetAsWaypoint()">+ 順路停靠</button>
+      </div>
+    </div>
+
+    <!-- eVTOL 飛天車機艙 HUD 疊加層 -->
+    <div class="evtol-cockpit-overlay" id="evtolCockpit">
+      <svg class="horizon-center" viewBox="0 0 240 150">
+        <line x1="20" y1="75" x2="90" y2="75" stroke="#00f0ff" stroke-width="2" />
+        <line x1="150" y1="75" x2="220" y2="75" stroke="#00f0ff" stroke-width="2" />
+        <circle cx="120" cy="75" r="5" fill="none" stroke="#facc15" stroke-width="2" />
+        <line x1="65" y1="45" x2="95" y2="45" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="4 3" />
+        <line x1="145" y1="45" x2="175" y2="45" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="4 3" />
+        <line x1="65" y1="105" x2="95" y2="105" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="4 3" />
+        <line x1="145" y1="105" x2="175" y2="105" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="4 3" />
+        <text id="hudAltSvg" x="120" y="25" fill="#f5d0fe" font-size="13" font-weight="bold" text-anchor="middle">ALT 250 m · LEVEL 0°</text>
+      </svg>
+      <div class="taws-warning" id="tawsWarning">⚠️ 高度過低：請立即拉升</div>
+    </div>
+
+    <!-- eVTOL 高度控制按鈕 -->
+    <div class="evtol-controls" id="evtolControls">
+      <button type="button" class="btn-alt" onclick="adjustEvtolAlt(50)">⬆️ 爬升 (+50m)</button>
+      <button type="button" class="btn-alt" onclick="adjustEvtolAlt(-50)">⬇️ 下降 (-50m)</button>
+    </div>
+
+    <!-- 右上角即時天氣 HUD -->
+    <div class="weather-hud" id="weatherHud">
+      <div class="weather-icon" id="weatherIcon">☁️</div>
+      <div>
+        <div class="weather-temp" id="weatherTemp">--°C</div>
+        <div class="weather-meta" id="weatherMeta">載入即時氣象中...</div>
+      </div>
+    </div>
+
+    <!-- 右側動態彈出：僅在遇到前方 500m 測速照相時才跳出 -->
+    <div class="right-speed-hud" id="rightSpeedHud">
+      <div class="speed-top-row">
+        <div>
+          <div class="speed-num" id="currentSpeedVal">0</div>
+          <div class="speed-unit">目前車速 km/h</div>
+        </div>
+        <div class="limit-circle" id="camLimit">50</div>
+      </div>
+      <div class="cam-status-bar">
+        <div style="font-weight:800; color:#fecaca;" id="camTitle">📸 前方測速警告</div>
+        <div style="font-size:10.5px; color:#fca5a5; margin-top:2px;" id="camSub">固定測速 · 請減速</div>
+      </div>
+    </div>
+
+    <!-- 目的地 1km 城市導覽語音字幕條 -->
+    <div class="city-guide-banner" id="cityGuideBanner">
+      <div class="guide-header">
+        <span id="guideTitle">🏛️ 目的地城市導覽（剩餘 850m）</span>
+        <span id="guideAudioState" style="color:#00ff9d;">🔊 語音講解中</span>
+      </div>
+      <div class="guide-text" id="guideText"></div>
+    </div>
+
+    <!-- 飛天車飛行高度 HUD -->
+    <div class="altitude-hud" id="altitudeHud">
+      <div class="alt-label">eVTOL 3D AIRSPACE</div>
+      <div class="alt-val" id="altVal">ALT 250 m</div>
+    </div>
+
+    <!-- 模擬模式紅燈切換鍵 -->
+    <button type="button" class="sim-redlight-btn" id="simRedlightBtn" onclick="toggleSimRedLight()">
+      🔴 模擬停等紅燈（解鎖快捷鍵）
+    </button>
+
+    <!-- 紅燈解鎖防分心快捷列（車速 <= 5 km/h 才出現） -->
+    <div class="redlight-quick-bar" id="redlightQuickBar">
+      <span class="redlight-badge">🟢 停等解鎖</span>
+      <button type="button" class="btn-quick" onclick="scanParkingSpots(null, true)">🅿️ 附近停車位（目前位置）</button>
+      <button type="button" class="btn-quick" onclick="scanParkingSpots(null, false)">🎯 目的地車位</button>
+    </div>
+
+    <!-- 下方整合式導航指引 + 右側「結束」按鈕 -->
+    <div class="bottom-nav-bar" id="bottomNavBar">
+      <div class="nav-turn-info">
+        <div class="turn-icon" id="turnIcon">↱</div>
+        <div style="min-width:0;">
+          <div class="turn-dist" id="turnDist">250 公尺後 · 前方路口右轉</div>
+          <div class="turn-road" id="turnRoad">前方道路</div>
+        </div>
+      </div>
+      <button type="button" class="btn-end-nav" onclick="endNavigation(true)">結束</button>
+    </div>
+
+    <!-- 行程結束 RL 二元評分彈窗 -->
+    <div class="rl-feedback-modal" id="rlFeedbackModal">
+      <div style="font-size:16px; font-weight:800; color:#f0f9ff;">本次導航體驗評分</div>
+      <div style="font-size:12px; color:#7dd3fc; margin-top:4px;">回饋將直接用於線上更新路由與提早找車位權重</div>
+      <div class="rl-btn-row">
+        <button type="button" class="btn-rl-ok" onclick="submitRLFeedback(true)">👍 成功</button>
+        <button type="button" class="btn-rl-fail" onclick="submitRLFeedback(false)">👎 失敗</button>
+      </div>
+      <div id="rlResultMsg" style="font-size:11.5px; color:#00ff9d; margin-top:10px;"></div>
+    </div>
+
+    <div class="reroute-toast" id="rerouteToast">
+      <div style="font-weight:700; font-size:12.5px;">⚡ 偵測前方壅塞，已自動切換最佳路線</div>
+      <div style="font-size:11px; opacity:0.9; margin-top:2px;" id="toastSub">為您省下 120 秒</div>
+      <div class="progress-bar"><div class="progress-fill" id="toastProgress"></div></div>
+    </div>
+
+    <!-- 左側主控面板（開始導航後自動隱藏） -->
+    <div class="sidebar" id="sidebar">
+      <div class="brand">
+        <h2>TaiwanFlow 3D</h2>
+        <span class="badge">500m測速+RL</span>
+      </div>
+
+      <div class="modes">
+        <button class="mode-btn active" onclick="setMode('fastest', this)">⚡ 最快</button>
+        <button class="mode-btn" onclick="setMode('min_cam', this)">🛡️ 避測速</button>
+        <button class="mode-btn" onclick="setMode('scooter', this)">🛵 機車</button>
+        <button class="mode-btn" onclick="setMode('shortest', this)">📏 最短</button>
+        <button class="mode-btn" onclick="setMode('evtol', this)">🛸 飛天車</button>
+      </div>
+
+      <div class="input-group" id="inputGroup">
+        <div class="input-row">
+          <div class="dot start"></div>
+          <input id="originInput" placeholder="輸入起點 (點選清單或定位)" oninput="searchPlaces(this.value, 'origin')" autocomplete="off" />
+          <button type="button" class="loc-btn" onclick="useMyCurrentLocation()">📍 定位</button>
+        </div>
+        <div class="input-row" id="waypointRow" style="display:none;">
+          <div class="dot mid"></div>
+          <input id="waypointInput" placeholder="中繼停靠點 (自動TSP排序)" oninput="searchPlaces(this.value, 'waypoint')" autocomplete="off" />
+        </div>
+        <div class="input-row">
+          <div class="dot end"></div>
+          <input id="destInput" placeholder="目的地 (如：高雄夢時代、淡水紅毛城)" oninput="searchPlaces(this.value, 'dest')" autocomplete="off" />
+        </div>
+        <div class="autocomplete-list" id="autocompleteList"></div>
+      </div>
+
+      <div class="guide-toggle-row">
+        <label>
+          <input type="checkbox" id="cityGuideCheck" checked />
+          🏛️ 目的地 1km 自動歷史導覽（僅終點觸發）
+        </label>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-primary" onclick="planRoutes()">開始規劃路線</button>
+        <button class="btn-secondary" onclick="toggleWaypoint()">+ 多點</button>
+      </div>
+
+      <div class="route-list" id="routeList"></div>
+
+      <div class="sim-panel" id="simPanel" style="display:none;">
+        <div class="sim-actions">
+          <button class="btn-sim btn-drive" id="driveBtn" onclick="startSimulationNav()">▶ 3D 模擬導航</button>
+          <button class="btn-sim btn-jam" onclick="injectJam()">🚨 模擬前方塞車</button>
+        </div>
+        <div class="toggle-grid">
+          <button class="btn-cam" id="camBtn" onclick="toggleCameraView()">🎥 追尾視角：開</button>
+          <button class="btn-cam" id="trafficBtn" onclick="toggleLiveTraffic()">🚦 即時車流：開</button>
+          <button class="btn-cam" onclick="testAudioPriorityDemo()">🔊 測試導覽+測速混音</button>
+          <button class="btn-cam" id="terrainBtn" onclick="toggle3DTerrain()">⛰️ 3D 地形：開</button>
+        </div>
+        <button class="btn-gps" id="gpsBtn" onclick="startRealGPSNav()">📡 切換至「手機真實 GPS 上路模式」</button>
+        <div class="telemetry" id="telemetry">引擎就緒 · 點擊「3D 模擬導航」即自動收合此面板進入手機導航畫面</div>
+      </div>
+    </div>
+
+    <div id="map"></div>
+  </div>
+
+  <script>
+    const TOMTOM_API_KEY = "MyPcmcEz611A6gMzT6G3sK97vf8gs0ai";
+    const API_BASE = window.location.protocol === "file:"
+      ? "http://127.0.0.1:8000/api/v1"
+      : `${window.location.origin}/api/v1`;
+    const API = `${API_BASE}/route`;
+    const EXPLORE_API = `${API_BASE}/explore`;
+
+    let isPhonePreview = false;
+    let currentMode = "fastest";
+    let hasWaypoint = false;
+    let isChaseCam = true;
+    let liveTrafficEnabled = true;
+    let terrain3DEnabled = true;
+    let isSimRedLight = false;
+    let evtolAltMeters = 250;
+
+    let allRoutes = [];
+    let activePolyline = [];
+    let activeColoredSegments = [];
+    let turnInstructions = [];
+    let currentStepIdx = 0;
+    let driveTimer = null;
+    let trafficTimer = null;
+    let gpsWatchId = null;
+    let searchTimeout = null;
+    let clickToggle = 0;
+
+    let speedCamMarkers = [];
+    let exploreMarkers = [];
+    let activeTarget = null;
+    let spokenCameraCooldown = {};
+    let currentSpeedLimitKmh = 50;
+    let camHideTimeout = null;
+    let rerouteGhostTimeout = null;
+    let tripStats = { had_jam_reroute: 0, had_early_parking: 0, had_detour: 0 };
+
+    let isGuidePlaying = false;
+    let isGuideDuckedByCam = false;
+    let activeGuideScript = "";
+
+    let isOriginConfirmed = false;
+    let isDestConfirmed = false;
+    let originCoord = [24.1374, 120.6869];
+    let destCoord = [24.1788, 120.6467];
+    let destNameStr = "目的地";
+    let waypointCoord = null;
+
+    const map = new maplibregl.Map({
+      container: "map",
+      style: "https://tiles.openfreemap.org/styles/dark",
+      center: [120.665, 24.155],
+      zoom: 14.0,
+      pitch: 60,
+      bearing: -15,
+      antialias: true
+    });
+
+    let originMarker = new maplibregl.Marker({ color: "#facc15" });
+    let destMarker = new maplibregl.Marker({ color: "#ff007f" });
+    let carMarker = null;
+
+    function togglePhonePreview() {
+      isPhonePreview = !isPhonePreview;
+      document.body.classList.toggle("phone-preview-mode", isPhonePreview);
+      document.getElementById("previewToggleBtn").innerText = isPhonePreview
+        ? "🖥️ 恢復全螢幕電腦視角"
+        : "📱 切換至 iPhone 虛擬螢幕預覽";
+      setTimeout(() => map.resize(), 380);
+    }
+
+    async function playRoastTTS(eventType, params = {}, onEndedCb = null) {
+      try {
+        const res = await fetch(`${API_BASE}/tts/roast_audio`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event_type: eventType, ...params })
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 100) {
+            const audio = new Audio(URL.createObjectURL(blob));
+            if (onEndedCb) audio.onended = onEndedCb;
+            await audio.play();
+            return;
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const r2 = await fetch(`${API_BASE}/tts/roast_text`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event_type: eventType, ...params })
+        });
+        const data = await r2.json();
+        if (data.text) {
+          const u = new SpeechSynthesisUtterance(data.text);
+          u.lang = "zh-TW";
+          if (onEndedCb) u.onend = onEndedCb;
+          speechSynthesis.speak(u);
+          return;
+        }
+      } catch (e) {}
+      if (onEndedCb) onEndedCb();
+    }
+
+    function playRadarBeepSound() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        [0, 0.22].forEach(offset => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(880, ctx.currentTime + offset);
+          osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + offset + 0.14);
+          gain.gain.setValueAtTime(0.22, ctx.currentTime + offset);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.16);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + offset);
+          osc.stop(ctx.currentTime + offset + 0.17);
+        });
+      } catch (e) {}
+    }
+
+    function startCityGuideSpeech(destName, distM, script) {
+      activeGuideScript = script;
+      isGuidePlaying = true;
+      isGuideDuckedByCam = false;
+
+      const banner = document.getElementById("cityGuideBanner");
+      banner.style.display = "block";
+      document.getElementById("guideTitle").innerText = `🏛️ 目的地導覽：${destName}（剩餘 ${distM}m）`;
+      document.getElementById("guideAudioState").innerText = "🔊 語音講解中";
+      document.getElementById("guideAudioState").style.color = "#00ff9d";
+      document.getElementById("guideText").innerText = script;
+
+      speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(script);
+      utter.lang = "zh-TW";
+      utter.volume = 1.0;
+      utter.onend = () => {
+        if (!isGuideDuckedByCam) {
+          isGuidePlaying = false;
+          setTimeout(() => { banner.style.display = "none"; }, 2500);
+        }
+      };
+      speechSynthesis.speak(utter);
+    }
+
+    function speakSpeedCameraWithPriority(cam) {
+      playRadarBeepSound();
+      if (isGuidePlaying) {
+        isGuideDuckedByCam = true;
+        document.getElementById("guideAudioState").innerText = "🔉 測速警報插播，導覽已自動降音暫停";
+        document.getElementById("guideAudioState").style.color = "#facc15";
+        speechSynthesis.cancel();
+      }
+
+      playRoastTTS("speed_cam", { dist: cam.distance_m, limit: cam.limit_kmh }, () => {
+        if (isGuideDuckedByCam && activeGuideScript) {
+          isGuideDuckedByCam = false;
+          document.getElementById("guideAudioState").innerText = "🔊 警報解除 · 漸進恢復導覽";
+          document.getElementById("guideAudioState").style.color = "#00ff9d";
+          const resumeUtter = new SpeechSynthesisUtterance(activeGuideScript);
+          resumeUtter.lang = "zh-TW";
+          resumeUtter.volume = 1.0;
+          resumeUtter.onend = () => {
+            isGuidePlaying = false;
+            setTimeout(() => { document.getElementById("cityGuideBanner").style.display = "none"; }, 2500);
+          };
+          speechSynthesis.speak(resumeUtter);
+        }
+      });
+    }
+
+    function testAudioPriorityDemo() {
+      startCityGuideSpeech("淡水紅毛城", 820, "您即將抵達淡水紅毛城。紅毛城始建於一六二八年，融合了荷蘭軍事堡壘與維多利亞時期紅磚洋樓建築，是見證台灣三百多年涉外歷史的重要古蹟。");
+      setTimeout(() => {
+        updateRightSpeedAndCameraHUD(56, {
+          id: "demo_cam", distance_m: 480, limit_kmh: 50, type: "固定測速", road: "淡水區中正路"
+        }, true);
+      }, 3200);
+    }
+
+    function adjustEvtolAlt(delta) {
+      evtolAltMeters = Math.max(20, Math.min(600, evtolAltMeters + delta));
+      updateEvtolHud();
+    }
+
+    function updateEvtolHud() {
+      document.getElementById("altVal").innerText = `ALT ${evtolAltMeters} m`;
+      document.getElementById("hudAltSvg").textContent = `ALT ${evtolAltMeters} m · LEVEL 0°`;
+      const warnEl = document.getElementById("tawsWarning");
+      if (evtolAltMeters <= 80) {
+        warnEl.style.display = "block";
+        warnEl.innerText = "⚠️ 海域低空警告：請保持水平並立即拉升";
+        playRoastTTS("evtol_ocean");
+      } else if (evtolAltMeters <= 140) {
+        warnEl.style.display = "block";
+        warnEl.innerText = `⚠️ 地形防撞警告：前方山勢較高，建議拔升 +${200 - evtolAltMeters}m`;
+        playRoastTTS("evtol_mountain", { climb: 200 - evtolAltMeters });
+      } else {
+        warnEl.style.display = "none";
+      }
+    }
+
+    function updateRedLightLock(speedKmh) {
+      const bar = document.getElementById("redlightQuickBar");
+      if (currentMode === "evtol") { bar.style.display = "none"; return; }
+      bar.style.display = speedKmh <= 5.0 ? "flex" : "none";
+    }
+
+    function toggleSimRedLight() {
+      isSimRedLight = !isSimRedLight;
+      document.getElementById("simRedlightBtn").innerText = isSimRedLight
+        ? "🟢 恢復行駛（鎖定快捷鍵）"
+        : "🔴 模擬停等紅燈（解鎖快捷鍵）";
+      if (isSimRedLight) {
+        document.getElementById("currentSpeedVal").innerText = "0";
+        updateRedLightLock(0);
+      } else {
+        updateRedLightLock(48);
+      }
+    }
+
+    function clearExploreMarkers() {
+      exploreMarkers.forEach(m => m.remove());
+      exploreMarkers = [];
+    }
+
+    function setActiveChip(btn) {
+      document.querySelectorAll(".chip-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+    }
+
+    async function scanCategoryPOI(category, btnEl) {
+      setActiveChip(btnEl);
+      clearExploreMarkers();
+      const center = map.getCenter();
+      const scanLat = isDestConfirmed ? destCoord[0] : center.lat;
+      const scanLon = isDestConfirmed ? destCoord[1] : center.lng;
+
+      try {
+        const res = await fetch(`${EXPLORE_API}/poi`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lat: scanLat, lon: scanLon, category, tomtom_key: TOMTOM_API_KEY })
+        });
+        const items = (await res.json()).items || [];
+        items.forEach(item => {
+          const el = document.createElement("div");
+          el.className = "map-pin";
+          el.innerHTML = `<span>${item.icon}</span><span>${item.name.slice(0, 8)}</span>`;
+          el.onclick = (e) => { e.stopPropagation(); showPoiModal(item); };
+          exploreMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([item.lon, item.lat]).addTo(map));
+        });
+        if (items.length > 0) showPoiModal(items[0]);
+      } catch (e) {}
+    }
+
+    // 修復：補上 useCurrentPos 參數，紅燈解鎖可直接以目前車輛位置為圓心掃描最近車位
+    async function scanParkingSpots(btnEl, useCurrentPos = false) {
+      setActiveChip(btnEl);
+      clearExploreMarkers();
+      tripStats.had_early_parking = 1;
+      const center = map.getCenter();
+      let scanLat = isDestConfirmed ? destCoord[0] : center.lat;
+      let scanLon = isDestConfirmed ? destCoord[1] : center.lng;
+
+      if (useCurrentPos) {
+        if (carMarker) {
+          const ll = carMarker.getLngLat();
+          scanLat = ll.lat;
+          scanLon = ll.lng;
+        } else if (activePolyline.length > 0 && currentStepIdx < activePolyline.length) {
+          scanLat = activePolyline[currentStepIdx].lat;
+          scanLon = activePolyline[currentStepIdx].lon;
+        } else {
+          scanLat = originCoord[0];
+          scanLon = originCoord[1];
+        }
+      }
+
+      try {
+        const res = await fetch(`${EXPLORE_API}/parking`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lat: scanLat, lon: scanLon, category: "parking", tomtom_key: TOMTOM_API_KEY })
+        });
+        if (!res.ok) return;
+        const spots = (await res.json()).spots || [];
+        spots.forEach(sp => {
+          const isCurb = sp.spot_type === "curbside";
+          const el = document.createElement("div");
+          el.className = `map-pin ${isCurb ? "parking-curb" : "parking-lot"}`;
+          el.innerHTML = `<span>${isCurb ? "🛣️" : "🅿️"}</span><span>剩${sp.available_spaces}格 · ${sp.price_text.split(" ")[0]}</span>`;
+          el.onclick = (e) => { e.stopPropagation(); showParkingModal(sp); };
+          exploreMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([sp.lon, sp.lat]).addTo(map));
+        });
+        if (spots.length > 0) showParkingModal(spots[0]);
+      } catch (e) {}
+    }
+
+    function showPoiModal(item) {
+      activeTarget = { lat: item.lat, lon: item.lon, name: item.name };
+      const m = document.getElementById("poiDetailModal");
+      m.classList.remove("parking-theme");
+      document.getElementById("modalCodeTag").innerText = item.category_label;
+      document.getElementById("modalAvatar").innerText = item.icon;
+      document.getElementById("modalTitle").innerText = item.name;
+      document.getElementById("modalSub").innerText = item.address || "周邊地標";
+      document.getElementById("stat1Label").innerText = "距離";
+      document.getElementById("stat1Val").innerText = formatDistance(item.distance_m);
+      document.getElementById("stat2Label").innerText = "評價";
+      document.getElementById("stat2Val").innerText = `★ ${item.rating}`;
+      document.getElementById("stat3Label").innerText = "狀態";
+      document.getElementById("stat3Val").innerText = "營業中";
+      m.style.display = "block";
+      map.flyTo({ center: [item.lon, item.lat], zoom: 16, pitch: 48 });
+    }
+
+    function showParkingModal(sp) {
+      activeTarget = { lat: sp.lat, lon: sp.lon, name: sp.name };
+      const m = document.getElementById("poiDetailModal");
+      m.classList.add("parking-theme");
+      document.getElementById("modalCodeTag").innerText = sp.type_label;
+      document.getElementById("modalAvatar").innerText = sp.spot_type === "curbside" ? "🛣️" : "🅿️";
+      document.getElementById("modalTitle").innerText = sp.name;
+      document.getElementById("modalSub").innerText = sp.address || "即時連線更新";
+      document.getElementById("stat1Label").innerText = "剩餘距離";
+      document.getElementById("stat1Val").innerText = formatDistance(sp.distance_m);
+      document.getElementById("stat2Label").innerText = "即時空位";
+      document.getElementById("stat2Val").innerText = `剩 ${sp.available_spaces} 格`;
+      document.getElementById("stat3Label").innerText = "收費標準";
+      document.getElementById("stat3Val").innerText = sp.price_text.split("（")[0];
+      m.style.display = "block";
+      map.flyTo({ center: [sp.lon, sp.lat], zoom: 16, pitch: 48 });
+    }
+
+    function closePoiModal() { document.getElementById("poiDetailModal").style.display = "none"; }
+
+    function acceptTargetAsDestination() {
+      if (!activeTarget) return;
+      destCoord = [activeTarget.lat, activeTarget.lon];
+      destNameStr = activeTarget.name;
+      isDestConfirmed = true;
+      document.getElementById("destInput").value = destNameStr;
+      document.getElementById("destInput").style.borderColor = "#00ff9d";
+      destMarker.setLngLat([destCoord[1], destCoord[0]]).addTo(map);
+      closePoiModal();
+      if (!isOriginConfirmed) {
+        isOriginConfirmed = true;
+        document.getElementById("originInput").value = "預設起點";
+        originMarker.setLngLat([originCoord[1], originCoord[0]]).addTo(map);
+      }
+      planRoutes();
+    }
+
+    function acceptTargetAsWaypoint() {
+      if (!activeTarget) return;
+      tripStats.had_detour = 1;
+      hasWaypoint = true;
+      document.getElementById("waypointRow").style.display = "flex";
+      waypointCoord = [activeTarget.lat, activeTarget.lon];
+      document.getElementById("waypointInput").value = activeTarget.name;
+      document.getElementById("waypointInput").style.borderColor = "#00ff9d";
+      closePoiModal();
+      if (isOriginConfirmed && isDestConfirmed) planRoutes();
+    }
+
+    map.on("load", () => {
+      boostDarkMapStyle();
+      initCyberLayers();
+      fetchWeather(24.155, 120.665);
+
+      map.on("click", (e) => {
+        if (driveTimer || gpsWatchId !== null) return;
+        const lat = Number(e.lngLat.lat.toFixed(5));
+        const lon = Number(e.lngLat.lng.toFixed(5));
+        if (clickToggle % 2 === 0) {
+          originCoord = [lat, lon];
+          isOriginConfirmed = true;
+          document.getElementById("originInput").value = `地圖座標 (${lat}, ${lon})`;
+          document.getElementById("originInput").style.borderColor = "#00ff9d";
+          originMarker.setLngLat([lon, lat]).addTo(map);
+          fetchWeather(lat, lon);
+        } else {
+          destCoord = [lat, lon];
+          destNameStr = `地圖座標 (${lat}, ${lon})`;
+          isDestConfirmed = true;
+          document.getElementById("destInput").value = destNameStr;
+          document.getElementById("destInput").style.borderColor = "#00ff9d";
+          destMarker.setLngLat([lon, lat]).addTo(map);
+        }
+        clickToggle++;
+      });
+    });
+
+    function boostDarkMapStyle() {
+      const layers = map.getStyle().layers || [];
+      layers.forEach(layer => {
+        const id = layer.id.toLowerCase();
+        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
+          try {
+            map.setPaintProperty(layer.id, "text-color", "#f8fafc");
+            map.setPaintProperty(layer.id, "text-halo-color", "#020617");
+            map.setPaintProperty(layer.id, "text-halo-width", 2.2);
+            map.setPaintProperty(layer.id, "text-opacity", 1);
+          } catch (e) {}
+        }
+        if (layer.type === "line" && (id.includes("road") || id.includes("highway") || id.includes("bridge") || id.includes("tunnel") || id.includes("street"))) {
+          try {
+            if (id.includes("casing")) map.setPaintProperty(layer.id, "line-color", "#0f172a");
+            else if (id.includes("motorway") || id.includes("trunk")) map.setPaintProperty(layer.id, "line-color", "#64748b");
+            else if (id.includes("primary") || id.includes("secondary")) map.setPaintProperty(layer.id, "line-color", "#475569");
+            else map.setPaintProperty(layer.id, "line-color", "#334155");
+          } catch (e) {}
+        }
+      });
+    }
+
+    function initCyberLayers() {
+      const styleLayers = map.getStyle().layers || [];
+      const firstSymbolLayer = styleLayers.find(l => l.type === "symbol" && l.layout && l.layout["text-field"]);
+      const firstSymbolId = firstSymbolLayer ? firstSymbolLayer.id : undefined;
+
+      if (!map.getSource("terrain-dem")) {
+        map.addSource("terrain-dem", {
+          type: "raster-dem",
+          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+          encoding: "terrarium", tileSize: 256, maxzoom: 15
+        });
+        map.addLayer({
+          id: "cyber-hillshade", type: "hillshade", source: "terrain-dem",
+          paint: { "hillshade-exaggeration": 0.65, "hillshade-shadow-color": "#020617", "hillshade-highlight-color": "#38bdf8", "hillshade-accent-color": "#0284c7" }
+        }, firstSymbolId);
+      }
+      // 地面模式 terrain exaggeration 設為 1.3，避免山壁過度隆起遮擋轉彎視角
+      if (terrain3DEnabled) map.setTerrain({ source: "terrain-dem", exaggeration: 1.3 });
+
+      if (map.getSource("openmaptiles") && !map.getLayer("cyber-3d-buildings")) {
+        map.addLayer({
+          id: "cyber-3d-buildings", source: "openmaptiles", "source-layer": "building",
+          type: "fill-extrusion", minzoom: 13.5,
+          paint: {
+            "fill-extrusion-color": ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 12], 0, "#0c223d", 40, "#0e4d64", 120, "#00b4d8"],
+            "fill-extrusion-height": ["coalesce", ["get", "render_height"], 12],
+            "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+            "fill-extrusion-opacity": 0.30
+          }
+        }, firstSymbolId);
+      }
+
+      if (TOMTOM_API_KEY && !TOMTOM_API_KEY.includes("請貼上") && !map.getSource("tomtom-flow")) {
+        map.addSource("tomtom-flow", {
+          type: "raster",
+          tiles: [`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}`],
+          tileSize: 256
+        });
+        map.addLayer({
+          id: "tomtom-flow-layer", type: "raster", source: "tomtom-flow",
+          layout: { visibility: liveTrafficEnabled ? "visible" : "none" },
+          paint: { "raster-opacity": 0.45 }
+        }, firstSymbolId);
+      }
+
+      map.addSource("alt-route", { type: "geojson", data: emptyGeoJSON() });
+      map.addLayer({
+        id: "alt-route-line", type: "line", source: "alt-route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#94a3b8", "line-width": 8, "line-opacity": 0.78 }
+      });
+
+      // 自動改道後保留 6 秒的「原塞車舊路線紅色虛線殘影」
+      map.addSource("reroute-ghost", { type: "geojson", data: emptyGeoJSON() });
+      map.addLayer({
+        id: "reroute-ghost-line", type: "line", source: "reroute-ghost",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#ef4444", "line-width": 8, "line-dasharray": [2, 2], "line-opacity": 0.85 }
+      });
+
+      // 主導航線：置於最上層（不傳 firstSymbolId），支援分段依即時車速直接變色（黃/橘/紅）
+      map.addSource("main-route", { type: "geojson", data: emptyGeoJSON() });
+      map.addLayer({
+        id: "main-route-glow", type: "line", source: "main-route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: {
+          "line-color": ["coalesce", ["get", "color"], "#fff200"],
+          "line-width": 24, "line-blur": 11, "line-opacity": 0.72
+        }
+      });
+      map.addLayer({
+        id: "main-route-casing", type: "line", source: "main-route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#020617", "line-width": 16, "line-opacity": 0.96 }
+      });
+      map.addLayer({
+        id: "main-route-line", type: "line", source: "main-route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: {
+          "line-color": ["coalesce", ["get", "color"], "#fff200"],
+          "line-width": 11, "line-opacity": 1.0
+        }
+      });
+      // 路線中央前進方向箭頭（即使整段變紅仍清楚顯示行進方向）
+      map.addLayer({
+        id: "main-route-arrows", type: "symbol", source: "main-route",
+        layout: {
+          "symbol-placement": "line",
+          "symbol-spacing": 75,
+          "text-field": "▸",
+          "text-size": 16,
+          "text-keep-upright": false
+        },
+        paint: { "text-color": "#ffffff", "text-halo-color": "#000000", "text-halo-width": 1.2 }
+      });
+    }
+
+    function emptyGeoJSON() { return { type: "FeatureCollection", features: [] }; }
+    function formatDistance(meters) { return meters >= 1000 ? `${(meters / 1000).toFixed(1)} 公里` : `${Math.round(meters)} 公尺`; }
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000, toRad = d => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(a));
+    }
+
+    function renderSpeedCameraMarkers(cameras) {
+      speedCamMarkers.forEach(m => m.remove());
+      speedCamMarkers = [];
+      (cameras || []).forEach(cam => {
+        const el = document.createElement("div");
+        el.className = "cam-marker";
+        el.innerText = "📸";
+        el.title = `${cam.type} · ${cam.road} (限速 ${cam.limit_kmh} km/h)`;
+        speedCamMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([cam.lon, cam.lat]).addTo(map));
+      });
+    }
+
+    // 測速照相僅在前方 500m 內有相機時才動態彈出，通過後 3 秒自動收合
+    function updateRightSpeedAndCameraHUD(speedKmh, cam, forceSpeak = false) {
+      const hud = document.getElementById("rightSpeedHud");
+      const speedEl = document.getElementById("currentSpeedVal");
+      const limitEl = document.getElementById("camLimit");
+      const titleEl = document.getElementById("camTitle");
+      const subEl = document.getElementById("camSub");
+
+      const roundedSpeed = Math.round(speedKmh);
+      updateRedLightLock(roundedSpeed);
+
+      if (cam) {
+        if (camHideTimeout) { clearTimeout(camHideTimeout); camHideTimeout = null; }
+        currentSpeedLimitKmh = cam.limit_kmh;
+        speedEl.innerText = roundedSpeed;
+        limitEl.innerText = cam.limit_kmh;
+        titleEl.innerText = `📸 前方 ${cam.distance_m}m 有測速`;
+        subEl.innerText = `${cam.type} · ${cam.road}`;
+
+        if (roundedSpeed > currentSpeedLimitKmh) speedEl.classList.add("overspeed");
+        else speedEl.classList.remove("overspeed");
+
+        hud.style.display = "flex";
+
+        const now = Date.now();
+        const lastSpoken = spokenCameraCooldown[cam.id] || 0;
+        if (forceSpeak || now - lastSpoken > 45000) {
+          spokenCameraCooldown[cam.id] = now;
+          speakSpeedCameraWithPriority(cam);
+        }
+      } else if (hud.style.display === "flex" && !camHideTimeout) {
+        camHideTimeout = setTimeout(() => {
+          hud.style.display = "none";
+          camHideTimeout = null;
+        }, 3000);
+      }
+    }
+
+    async function fetchWeather(lat, lon) {
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,weather_code,wind_speed_10m&hourly=precipitation_probability&forecast_days=1`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const cur = data.current;
+        const rainProb = data.hourly?.precipitation_probability?.[0] ?? 0;
+        const code = cur.weather_code;
+        const precipMm = cur.precipitation ?? 0;
+
+        let icon = "☀️", desc = "晴朗", isRaining = false;
+        if (code >= 95) { icon = "⛈️"; desc = "雷雨"; isRaining = precipMm > 0; }
+        else if (code >= 61) { icon = "🌧️"; desc = "降雨中"; isRaining = precipMm > 0; }
+        else if (code >= 51) { icon = "🌦️"; desc = "局部水氣"; isRaining = false; }
+        else if (code >= 45) { icon = "🌫️"; desc = "起霧"; }
+        else if (code >= 1) { icon = "⛅"; desc = "多雲"; }
+
+        document.getElementById("weatherIcon").innerText = icon;
+        document.getElementById("weatherTemp").innerText = `${Math.round(cur.temperature_2m)}°C`;
+        document.getElementById("weatherMeta").innerText = `${desc} · 降雨 ${rainProb}%`;
+        document.getElementById("rainOverlay").style.display = isRaining ? "block" : "none";
+      } catch (e) {}
+    }
+
+    function toggle3DTerrain() {
+      terrain3DEnabled = !terrain3DEnabled;
+      document.getElementById("terrainBtn").innerText = terrain3DEnabled ? "⛰️ 3D 地形：開" : "⛰️ 3D 地形：關";
+      const exag = currentMode === "evtol" ? 2.2 : 1.3;
+      map.setTerrain(terrain3DEnabled ? { source: "terrain-dem", exaggeration: exag } : null);
+    }
+
+    function toggleWaypoint() {
+      hasWaypoint = !hasWaypoint;
+      document.getElementById("waypointRow").style.display = hasWaypoint ? "flex" : "none";
+    }
+
+    function setMode(mode, btn) {
+      currentMode = mode;
+      document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active", "evtol-active"));
+      btn.classList.add(mode === "evtol" ? "evtol-active" : "active");
+      document.getElementById("altitudeHud").style.display = mode === "evtol" ? "block" : "none";
+      if (terrain3DEnabled) {
+        map.setTerrain({ source: "terrain-dem", exaggeration: mode === "evtol" ? 2.2 : 1.3 });
+      }
+      if (isOriginConfirmed && isDestConfirmed && activePolyline.length > 0) planRoutes();
+    }
+
+    function toggleCameraView() {
+      isChaseCam = !isChaseCam;
+      document.getElementById("camBtn").innerText = isChaseCam ? "🎥 追尾視角：開" : "🗺️ 鳥瞰視角：開";
+      if (!isChaseCam) map.easeTo({ pitch: 0, bearing: 0, zoom: 13.5, duration: 800 });
+      else if (activePolyline.length > 1) focusChaseCamera(currentStepIdx);
+    }
+
+    function toggleLiveTraffic() {
+      liveTrafficEnabled = !liveTrafficEnabled;
+      document.getElementById("trafficBtn").innerText = liveTrafficEnabled ? "🚦 即時車流：開" : "🚦 即時車流：關";
+      if (map.getLayer("tomtom-flow-layer")) map.setLayoutProperty("tomtom-flow-layer", "visibility", liveTrafficEnabled ? "visible" : "none");
+      if (!liveTrafficEnabled) {
+        if (trafficTimer) clearInterval(trafficTimer);
+      } else {
+        refreshLiveTraffic();
+        trafficTimer = setInterval(refreshLiveTraffic, 30000);
+      }
+    }
+
+    async function refreshLiveTraffic() {
+      if (!liveTrafficEnabled || activePolyline.length === 0 || currentMode === "evtol") return;
+      try {
+        const res = await fetch(`${API}/traffic_monitor`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tomtom_key: TOMTOM_API_KEY })
+        });
+        const data = await res.json();
+        if (data.colored_segments && data.colored_segments.length > 0) {
+          activeColoredSegments = data.colored_segments;
+          updateMainLine(activePolyline, "#fff200", activeColoredSegments);
+        }
+      } catch (e) {}
+    }
+
+    function searchPlaces(query, targetField) {
+      clearTimeout(searchTimeout);
+      const listEl = document.getElementById("autocompleteList");
+      if (targetField === "origin") { isOriginConfirmed = false; document.getElementById("originInput").style.borderColor = "#f59e0b"; }
+      else if (targetField === "dest") { isDestConfirmed = false; document.getElementById("destInput").style.borderColor = "#f59e0b"; }
+
+      if (!query || query.trim().length < 2) { listEl.style.display = "none"; return; }
+
+      searchTimeout = setTimeout(async () => {
+        try {
+          const center = map.getCenter();
+          let items = [];
+          if (TOMTOM_API_KEY && !TOMTOM_API_KEY.includes("請貼上")) {
+            const url = `https://api.tomtom.com/search/2/search/${encodeURIComponent(query)}.json?key=${TOMTOM_API_KEY}&typeahead=true&limit=6&language=zh-TW&lat=${center.lat}&lon=${center.lng}`;
+            const res = await fetch(url);
+            const data = await res.json();
+            if (data.results) {
+              items = data.results.map(r => ({
+                name: (r.poi && r.poi.name) ? r.poi.name : r.address.freeformAddress,
+                sub: r.address.freeformAddress || "", lat: r.position.lat, lon: r.position.lon
+              }));
+            }
+          } else {
+            const qStr = /[\u4e00-\u9fa5]/.test(query) ? `台灣 ${query}` : query;
+            const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(qStr)}&lat=${center.lat}&lon=${center.lng}&limit=6`;
+            const res = await fetch(url);
+            const data = await res.json();
+            if (data.features) {
+              items = data.features.map(f => ({
+                name: f.properties.name || f.properties.street || query,
+                sub: [f.properties.country, f.properties.city, f.properties.district, f.properties.street].filter(Boolean).join(" · "),
+                lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]
+              }));
+            }
+          }
+
+          listEl.innerHTML = "";
+          if (items.length === 0) {
+            listEl.innerHTML = `<div class="ac-item" style="color:#94a3b8; cursor:default;">找不到相符地點</div>`;
+            listEl.style.display = "block";
+            return;
+          }
+
+          items.forEach(pt => {
+            const div = document.createElement("div");
+            div.className = "ac-item";
+            div.innerHTML = `<div style="font-weight:600; color:#f0f9ff;">📍 ${pt.name}</div><div style="font-size:11px; color:#7dd3fc;">${pt.sub}</div>`;
+            div.onclick = () => {
+              listEl.style.display = "none";
+              if (targetField === "origin") {
+                originCoord = [pt.lat, pt.lon]; isOriginConfirmed = true;
+                document.getElementById("originInput").value = pt.name;
+                document.getElementById("originInput").style.borderColor = "#00ff9d";
+                originMarker.setLngLat([pt.lon, pt.lat]).addTo(map);
+                fetchWeather(pt.lat, pt.lon);
+              } else if (targetField === "waypoint") {
+                waypointCoord = [pt.lat, pt.lon];
+                document.getElementById("waypointInput").value = pt.name;
+                document.getElementById("waypointInput").style.borderColor = "#00ff9d";
+              } else {
+                destCoord = [pt.lat, pt.lon]; destNameStr = pt.name; isDestConfirmed = true;
+                document.getElementById("destInput").value = pt.name;
+                document.getElementById("destInput").style.borderColor = "#00ff9d";
+                destMarker.setLngLat([pt.lon, pt.lat]).addTo(map);
+              }
+              map.flyTo({ center: [pt.lon, pt.lat], zoom: 15, pitch: 55 });
+            };
+            listEl.appendChild(div);
+          });
+          listEl.style.display = "block";
+        } catch (e) { listEl.style.display = "none"; }
+      }, 300);
+    }
+
+    function useMyCurrentLocation() {
+      if (!navigator.geolocation) { alert("此裝置不支援 GPS 定位"); return; }
+      const inputEl = document.getElementById("originInput");
+      inputEl.value = "📡 正在取得真實 GPS 定位...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6)), lon = Number(pos.coords.longitude.toFixed(6));
+          originCoord = [lat, lon]; isOriginConfirmed = true;
+          inputEl.value = `目前位置 (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+          inputEl.style.borderColor = "#00ff9d";
+          originMarker.setLngLat([lon, lat]).addTo(map);
+          map.flyTo({ center: [lon, lat], zoom: 16, pitch: 55 });
+          fetchWeather(lat, lon);
+          if (isDestConfirmed) planRoutes();
+        },
+        (err) => { alert("無法取得 GPS 位置：" + err.message); inputEl.value = ""; isOriginConfirmed = false; },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    }
+
+    function buildEvtolAerialRoute() {
+      const steps = 40;
+      const distM = haversineMeters(originCoord[0], originCoord[1], destCoord[0], destCoord[1]);
+      const cruiseAlt = 250, cruiseSpeedMps = 50.0, polyline = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const lat = originCoord[0] + (destCoord[0] - originCoord[0]) * t;
+        const lon = originCoord[1] + (destCoord[1] - originCoord[1]) * t;
+        let alt = cruiseAlt;
+        if (t < 0.15) alt = Math.round(cruiseAlt * (t / 0.15));
+        else if (t > 0.85) alt = Math.round(cruiseAlt * ((1 - t) / 0.15));
+        polyline.push({ lat, lon, alt });
+      }
+      return [{
+        route_index: 0, label: "🛸 eVTOL 3D 空中走廊",
+        estimated_time_sec: Math.max(60, distM / cruiseSpeedMps + 45),
+        distance_km: Number((distM / 1000).toFixed(2)), polyline,
+        colored_segments: [],
+        instructions: [
+          { node_idx: 6, distance_m: Math.round(distM * 0.15), action: "爬升至 250m 空中走廊", icon: "🛫", road_name: "eVTOL 低空航道 A1" },
+          { node_idx: 34, distance_m: Math.round(distM * 0.70), action: "高空巡航 (180 km/h)", icon: "🛸", road_name: "無塞車直線空域" },
+          { node_idx: steps, distance_m: Math.round(distM * 0.15), action: "垂直降落抵達停機坪", icon: "🛬", road_name: destNameStr }
+        ],
+        speed_cameras: []
+      }];
+    }
+
+    async function planRoutes() {
+      if (!isOriginConfirmed) { alert("請先選擇起點"); return; }
+      if (!isDestConfirmed) { alert("請先選擇目的地"); return; }
+
+      stopTimers();
+      closePoiModal();
+      tripStats = { had_jam_reroute: 0, had_early_parking: 0, had_detour: hasWaypoint ? 1 : 0 };
+      document.getElementById("autocompleteList").style.display = "none";
+      document.getElementById("simPanel").style.display = "block";
+
+      if (currentMode === "evtol") {
+        allRoutes = buildEvtolAerialRoute();
+        renderRouteCards(0);
+        selectRouteCard(0);
+        return;
+      }
+
+      document.getElementById("telemetry").innerHTML = "⏳ 正在計算路線與掃描沿線測速點...";
+      const waypoints = (hasWaypoint && waypointCoord) ? [{ lat: waypointCoord[0], lon: waypointCoord[1], name: "中繼點" }] : [];
+      const cityGuideEnabled = document.getElementById("cityGuideCheck").checked;
+
+      try {
+        const res = await fetch(`${API}/start`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            origin_lat: originCoord[0], origin_lon: originCoord[1],
+            dest_lat: destCoord[0], dest_lon: destCoord[1],
+            dest_name: destNameStr,
+            city_guide_enabled: cityGuideEnabled,
+            waypoints, mode: currentMode
+          })
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || "規劃失敗");
+        const data = await res.json();
+        allRoutes = data.routes;
+        renderRouteCards(0);
+        selectRouteCard(0);
+        map.flyTo({ center: [(originCoord[1] + destCoord[1]) / 2, (originCoord[0] + destCoord[0]) / 2], zoom: 13.5, pitch: 52, bearing: 0 });
+        document.getElementById("telemetry").innerHTML = "✅ 路線就緒！點擊「▶ 3D 模擬導航」即自動收合此設定面板";
+      } catch (err) {
+        document.getElementById("telemetry").innerHTML = `❌ ${err.message}`;
+      }
+    }
+
+    function renderRouteCards(selectedIdx) {
+      const container = document.getElementById("routeList");
+      container.innerHTML = "";
+      allRoutes.forEach((r, idx) => {
+        const camCount = (r.speed_cameras || []).length;
+        const card = document.createElement("div");
+        card.className = `route-card ${idx === selectedIdx ? "selected" : ""}`;
+        card.onclick = () => selectRouteCard(idx);
+        card.innerHTML = `
+          <div>
+            <div style="font-weight:600; font-size:12.5px;">${r.label}</div>
+            <div class="route-dist">${r.distance_km} 公里 · 📸 ${camCount} 支測速</div>
+          </div>
+          <div class="route-time">${Math.max(1, Math.round(r.estimated_time_sec / 60))} 分</div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    async function selectRouteCard(idx) {
+      renderRouteCards(idx);
+      if (currentMode !== "evtol") await fetch(`${API}/select/${idx}`, { method: "POST" });
+      activePolyline = allRoutes[idx].polyline;
+      activeColoredSegments = allRoutes[idx].colored_segments || [];
+      turnInstructions = allRoutes[idx].instructions || [];
+      currentStepIdx = 0;
+
+      renderSpeedCameraMarkers(allRoutes[idx].speed_cameras || []);
+
+      const altFeatures = allRoutes.filter((_, i) => i !== idx).map(r => ({
+        type: "Feature", geometry: { type: "LineString", coordinates: r.polyline.map(p => [p.lon, p.lat]) }
+      }));
+      map.getSource("alt-route").setData({ type: "FeatureCollection", features: altFeatures });
+      map.getSource("reroute-ghost").setData(emptyGeoJSON());
+
+      updateMainLine(activePolyline, currentMode === "evtol" ? "#c084fc" : "#fff200", activeColoredSegments);
+      updateTurnBanner(0);
+
+      if (carMarker) carMarker.remove();
+      const puckEl = document.createElement("div");
+      puckEl.className = currentMode === "evtol" ? "nav-puck evtol" : "nav-puck";
+      carMarker = new maplibregl.Marker({ element: puckEl }).setLngLat([activePolyline[0].lon, activePolyline[0].lat]).addTo(map);
+
+      if (trafficTimer) clearInterval(trafficTimer);
+      if (liveTrafficEnabled && currentMode !== "evtol") {
+        refreshLiveTraffic();
+        trafficTimer = setInterval(refreshLiveTraffic, 30000);
+      }
+    }
+
+    // 主路線直接分段著色（順暢黃 / 緩慢橘 / 壅塞紅），並強制置於最頂層不被任何圖層蓋住
+    function updateMainLine(coords, defaultColorHex, coloredSegments = []) {
+      const vividDefault = defaultColorHex === "#facc15" ? "#fff200" : defaultColorHex;
+      let features = [];
+
+      if (coloredSegments && coloredSegments.length > 0 && currentMode !== "evtol") {
+        features = coloredSegments.map(seg => ({
+          type: "Feature",
+          properties: { color: seg.color || vividDefault },
+          geometry: { type: "LineString", coordinates: seg.coords }
+        }));
+      } else {
+        features = [{
+          type: "Feature",
+          properties: { color: vividDefault },
+          geometry: { type: "LineString", coordinates: coords.map(p => [p.lon, p.lat]) }
+        }];
+      }
+
+      map.getSource("main-route").setData({ type: "FeatureCollection", features });
+      ["main-route-glow", "main-route-casing", "main-route-line", "main-route-arrows"].forEach(id => {
+        if (map.getLayer(id)) map.moveLayer(id);
+      });
+    }
+
+    function updateTurnBanner(stepIdx) {
+      const nextTurn = turnInstructions.find(t => t.node_idx > stepIdx);
+      if (!nextTurn) return;
+      document.getElementById("turnIcon").innerText = nextTurn.icon;
+      document.getElementById("turnDist").innerText = `${formatDistance(nextTurn.distance_m)}後 · ${nextTurn.action}`;
+      document.getElementById("turnRoad").innerText = nextTurn.road_name;
+    }
+
+    function showRerouteToast(savedSec) {
+      const toast = document.getElementById("rerouteToast");
+      const bar = document.getElementById("toastProgress");
+      document.getElementById("toastSub").innerText = `已自動改道 · 省下 ${savedSec} 秒`;
+      toast.style.display = "block";
+      bar.style.transition = "none"; bar.style.width = "100%";
+      setTimeout(() => { bar.style.transition = "width 4.5s linear"; bar.style.width = "0%"; }, 50);
+      setTimeout(() => { toast.style.display = "none"; }, 4800);
+    }
+
+    function calcBearing(p1, p2) {
+      const toRad = d => d * Math.PI / 180, toDeg = r => r * 180 / Math.PI;
+      const lat1 = toRad(p1.lat), lat2 = toRad(p2.lat), dLon = toRad(p2.lon - p1.lon);
+      const y = Math.sin(dLon) * Math.cos(lat2);
+      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    // 入彎動態抬高視角（Dynamic Turn Pitch）：接近轉彎 < 130m 時平滑抬高鏡頭至 38° 半鳥瞰，防止後方山壁擋住視線
+    function focusChaseCamera(idx) {
+      if (!isChaseCam || idx >= activePolyline.length - 1) return;
+      const curr = activePolyline[idx];
+      const next = activePolyline[Math.min(idx + 2, activePolyline.length - 1)];
+
+      let targetPitch = currentMode === "evtol" ? 62 : 66;
+      let targetZoom = currentMode === "evtol" ? 15.8 : 17.5;
+
+      const nextTurn = turnInstructions.find(t => t.node_idx >= idx);
+      if (nextTurn) {
+        const distToTurn = haversineMeters(curr.lat, curr.lon, nextTurn.lat, nextTurn.lon);
+        if (distToTurn < 130) {
+          const factor = Math.max(0, Math.min(1, 1 - distToTurn / 130));
+          targetPitch = targetPitch - factor * 28; // 接近路口時最低降至 38 度半俯瞰
+          targetZoom = targetZoom - factor * 1.4;   // 稍微拉遠看清整個路口
+        }
+      }
+
+      map.easeTo({
+        center: [curr.lon, curr.lat],
+        zoom: targetZoom,
+        pitch: targetPitch,
+        bearing: calcBearing(curr, next),
+        padding: { top: 80, bottom: 130, left: 0, right: 0 },
+        duration: 850, easing: t => t
+      });
+    }
+
+    async function injectJam() {
+      if (currentMode === "evtol") return;
+      const res = await fetch(`${API}/inject_jam?current_idx=${currentStepIdx}`, { method: "POST" });
+      const data = await res.json();
+      if (data.colored_segments) {
+        activeColoredSegments = data.colored_segments;
+        updateMainLine(activePolyline, "#fff200", activeColoredSegments);
+        document.getElementById("telemetry").innerHTML = `🚨 <b>前方路段已轉為紅色壅塞</b>，啟動導航後將自動避塞...`;
+      }
+    }
+
+    function stopTimers() {
+      if (driveTimer) clearInterval(driveTimer);
+      driveTimer = null;
+      if (gpsWatchId !== null) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+    }
+
+    function enterNavigationUI(isSim = false) {
+      document.getElementById("sidebar").style.display = "none";
+      document.getElementById("bottomNavBar").style.display = "flex";
+      // 測速 HUD 預設隱藏，遇到測速照相才動態彈出
+      document.getElementById("rightSpeedHud").style.display = "none";
+      document.getElementById("simRedlightBtn").style.display = (isSim && currentMode !== "evtol") ? "block" : "none";
+      if (currentMode === "evtol") {
+        evtolAltMeters = 250;
+        document.getElementById("evtolCockpit").style.display = "block";
+        document.getElementById("evtolControls").style.display = "flex";
+        updateEvtolHud();
+      }
+    }
+
+    function endNavigation(askFeedback = false) {
+      stopTimers();
+      isSimRedLight = false;
+      speechSynthesis.cancel();
+      isGuidePlaying = false;
+      isGuideDuckedByCam = false;
+      if (camHideTimeout) { clearTimeout(camHideTimeout); camHideTimeout = null; }
+      document.getElementById("cityGuideBanner").style.display = "none";
+      document.getElementById("bottomNavBar").style.display = "none";
+      document.getElementById("rightSpeedHud").style.display = "none";
+      document.getElementById("redlightQuickBar").style.display = "none";
+      document.getElementById("simRedlightBtn").style.display = "none";
+      document.getElementById("evtolCockpit").style.display = "none";
+      document.getElementById("evtolControls").style.display = "none";
+      document.getElementById("sidebar").style.display = "block";
+      document.getElementById("gpsBtn").innerText = "📡 切換至「手機真實 GPS 上路模式」";
+      map.easeTo({ pitch: 45, bearing: 0, zoom: 13.5, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 700 });
+
+      if (askFeedback) {
+        document.getElementById("rlResultMsg").innerText = "";
+        document.getElementById("rlFeedbackModal").style.display = "block";
+      }
+    }
+
+    async function submitRLFeedback(isSuccess) {
+      try {
+        const res = await fetch(`${API_BASE}/rl/feedback`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ success: isSuccess, ...tripStats })
+        });
+        const data = await res.json();
+        document.getElementById("rlResultMsg").innerText =
+          `已更新權重！歷史成功率 ${data.win_rate}% · 改道門檻 ${data.updated_weights.reroute_threshold_sec}s · 提早找車位 ${data.updated_weights.early_parking_km}km`;
+        setTimeout(() => { document.getElementById("rlFeedbackModal").style.display = "none"; }, 2200);
+      } catch (e) {
+        document.getElementById("rlFeedbackModal").style.display = "none";
+      }
+    }
+
+    function startSimulationNav() {
+      if (activePolyline.length === 0) return;
+      stopTimers();
+      enterNavigationUI(true);
+      updateTurnBanner(currentStepIdx);
+      updateRightSpeedAndCameraHUD(currentMode === "evtol" ? 180 : 48, null);
+      focusChaseCamera(currentStepIdx);
+      driveTimer = setInterval(stepDrive, currentMode === "evtol" ? 450 : 900);
+    }
+
+    async function stepDrive() {
+      if (isSimRedLight) return;
+      if (currentStepIdx >= activePolyline.length - 1) {
+        endNavigation(true);
+        return;
+      }
+      currentStepIdx++;
+      const pos = activePolyline[currentStepIdx];
+      carMarker.setLngLat([pos.lon, pos.lat]);
+      focusChaseCamera(currentStepIdx);
+      updateTurnBanner(currentStepIdx);
+
+      if (currentMode === "evtol") {
+        updateRightSpeedAndCameraHUD(180, null);
+        return;
+      }
+
+      const simSpeedKmh = 46 + (currentStepIdx % 9);
+      if (currentStepIdx % 2 === 0) {
+        await sendTick(pos.lat, pos.lon, simSpeedKmh / 3.6, 90, simSpeedKmh);
+      } else {
+        updateRedLightLock(simSpeedKmh);
+      }
+    }
+
+    async function sendTick(lat, lon, speedMps, heading, displaySpeedKmh) {
+      const res = await fetch(`${API}/tick`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat, lon, speed_mps: speedMps, heading })
+      });
+      const data = await res.json();
+
+      if (data.destination_guide) {
+        startCityGuideSpeech(data.destination_guide.dest_name, data.destination_guide.distance_m, data.destination_guide.script);
+      }
+
+      updateRightSpeedAndCameraHUD(displaySpeedKmh, data.speed_camera_alert || null);
+
+      if (data.is_rerouted) {
+        tripStats.had_jam_reroute = 1;
+        // 將原本壅塞的舊路線保留為紅色虛線殘影 6 秒，讓駕駛一眼看懂為何改道
+        const oldCoords = activePolyline.map(p => [p.lon, p.lat]);
+        map.getSource("reroute-ghost").setData({
+          type: "FeatureCollection",
+          features: [{ type: "Feature", geometry: { type: "LineString", coordinates: oldCoords } }]
+        });
+        if (rerouteGhostTimeout) clearTimeout(rerouteGhostTimeout);
+        rerouteGhostTimeout = setTimeout(() => {
+          map.getSource("reroute-ghost").setData(emptyGeoJSON());
+        }, 6000);
+
+        activePolyline = data.polyline;
+        activeColoredSegments = data.colored_segments || [];
+        turnInstructions = data.instructions || [];
+        currentStepIdx = 0;
+        updateMainLine(activePolyline, "#00ff9d", activeColoredSegments);
+        updateTurnBanner(0);
+        showRerouteToast(data.time_saved_sec);
+        playRoastTTS("jam_reroute", { saved: Math.round(data.time_saved_sec) });
+      }
+    }
+
+    function startRealGPSNav() {
+      if (!navigator.geolocation) { alert("此裝置不支援 GPS 定位"); return; }
+      if (activePolyline.length === 0) { alert("請先規劃路線再啟動 GPS 導航"); return; }
+      stopTimers();
+      enterNavigationUI(false);
+      updateTurnBanner(0);
+      updateRightSpeedAndCameraHUD(0, null);
+
+      gpsWatchId = navigator.geolocation.watchPosition(async (pos) => {
+        const { latitude, longitude, speed, heading } = pos.coords;
+        const realSpeedMps = speed !== null && speed >= 0 ? speed : 0;
+        const realSpeedKmh = realSpeedMps * 3.6;
+
+        carMarker.setLngLat([longitude, latitude]);
+        if (isChaseCam) {
+          map.easeTo({
+            center: [longitude, latitude], zoom: 17.5, pitch: 66, bearing: heading || 0,
+            padding: { top: 80, bottom: 130, left: 0, right: 0 }, duration: 500
+          });
+        }
+        if (currentMode !== "evtol") await sendTick(latitude, longitude, realSpeedMps, heading || 0, realSpeedKmh);
+        else updateRightSpeedAndCameraHUD(realSpeedKmh, null);
+      }, (err) => { alert("無法取得 GPS 訊號：" + err.message); endNavigation(false); }, { enableHighAccuracy: true, maximumAge: 1000 });
+    }
+  </script>
+</body>
+</html>

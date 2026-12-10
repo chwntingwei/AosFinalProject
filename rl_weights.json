@@ -1,0 +1,8 @@
+{
+  "jam_penalty_mult": 3.0,
+  "reroute_threshold_sec": 20.0,
+  "early_parking_km": 2.5,
+  "detour_tolerance": 0.5,
+  "total_episodes": 500,
+  "success_count": 254
+}
